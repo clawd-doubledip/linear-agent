@@ -1,12 +1,12 @@
 # Linear Agent for OpenClaw
 
-Connect your [OpenClaw](https://github.com/openclaw/openclaw) AI agent to [Linear](https://linear.app). Your agent shows up as a real team member — @mention it on any issue and it responds with full context.
+Connect your [OpenClaw](https://github.com/openclaw/openclaw) AI agent to [Linear](https://linear.app). Your agent gets its own identity in your workspace — @mention it on any issue and it responds with full context.
 
 ![Linear agent responding to a mention](https://img.shields.io/badge/Linear-Agent-5E6AD2?style=flat&logo=linear&logoColor=white)
 
 ## What it does
 
-- **Agent identity in Linear** — appears as a team member with its own name and avatar
+- **Agent identity in Linear** — appears with its own name and avatar (agent account, not a team member)
 - **@mention to interact** — mention the agent on any issue, it reads the full thread and responds
 - **"Thinking" indicator** — shows immediately so users know the agent received the mention
 - **Persistent sessions** — each issue gets its own conversation history
