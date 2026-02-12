@@ -673,31 +673,42 @@ cd worker && wrangler tail
 
 ---
 
-## Optional: Linear SDK for Read/Write Operations
+## Optional: Linear CLI for Issue Management
 
-Install the [linear-claude-skill](https://github.com/wrsmith108/linear-claude-skill) for full CRUD operations:
+For day-to-day issue management, install the `linear` CLI:
 
 ```bash
-git clone https://github.com/wrsmith108/linear-claude-skill ./linear-skill
-cd linear-skill && npm install
+brew install schpet/tap/linear
 ```
 
-Create a wrapper script so it uses your OAuth token:
+Authenticate with your OAuth token:
 
 ```bash
-#!/bin/bash
-# linear-cli.sh
-export LINEAR_API_KEY=$(grep LINEAR_ACCESS_TOKEN /path/to/.env | cut -d= -f2)
-cd /path/to/linear-skill
-exec npx tsx scripts/linear-ops.ts "$@"
+TOKEN=$(grep LINEAR_ACCESS_TOKEN /path/to/.env | cut -d= -f2)
+linear auth login --key "$TOKEN" --workspace your-workspace-slug
+```
+
+Set defaults so you don't need flags every time:
+
+```bash
+mkdir -p ~/.config/linear
+cat > ~/.config/linear/linear.toml << 'EOF'
+team_id = "YOUR_TEAM_KEY"
+issue_sort = "priority"
+workspace = "your-workspace-slug"
+EOF
 ```
 
 Now your agent can:
 ```bash
-./linear-cli.sh create-issue "My Project" "Fix the bug" "Description here"
-./linear-cli.sh status Done ANT-123
-./linear-cli.sh list-projects
+linear issue list -A                              # List all issues
+linear issue create -t "Fix the bug" -s "Todo"    # Create issue
+linear issue update ANT-123 -s "Done"             # Update status
+linear issue comment add ANT-123 -b "Fixed in v2" # Add comment
+linear project list                                # List projects
 ```
+
+OpenClaw users can also install the Linear skill: `clawhub install openclaw-linear`
 
 ---
 

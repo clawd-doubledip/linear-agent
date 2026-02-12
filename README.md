@@ -38,14 +38,16 @@ The Cloudflare Worker acts as a webhook receiver and message queue. A local brid
 
 ```
 ├── GUIDE.md              # Complete setup guide
+├── SKILL.md              # OpenClaw skill definition
 ├── bridge.mjs            # Local bridge (polls queue → OpenClaw → Linear)
 ├── respond.mjs           # Standalone response utility
-├── linear-cli.sh         # Wrapper for Linear SDK operations
 ├── .env.example          # Environment variables template
 └── worker/
     ├── src/index.ts      # Cloudflare Worker source
     └── wrangler.toml     # Worker configuration
 ```
+
+For day-to-day issue management, install the [`linear` CLI](https://github.com/schpet/linear-cli) (`brew install schpet/tap/linear`) or the [openclaw-linear skill](https://clawhub.com/skills/openclaw-linear) (`clawhub install openclaw-linear`).
 
 ## Requirements
 
@@ -53,6 +55,7 @@ The Cloudflare Worker acts as a webhook receiver and message queue. A local brid
 - [Cloudflare](https://cloudflare.com) account (free tier works)
 - [Linear](https://linear.app) workspace
 - Node.js 20+
+- [`linear` CLI](https://github.com/schpet/linear-cli) (optional but recommended): `brew install schpet/tap/linear`
 
 ## Agent accounts
 
