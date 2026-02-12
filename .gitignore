@@ -1,3 +1,17 @@
 node_modules/
 .env
 .wrangler/
+linear-skill/
+/tmp/
+
+# Dev scraps
+bridge-part*.txt
+bridge.sh
+write-bridge.mjs
+gen-bridge.mjs
+make-bridge.mjs
+test-*.sh
+check-queue.sh
+delete-event.sh
+drain-queue.sh
+INSTRUCTIONS.md

@@ -1,8 +1,11 @@
 /**
  * Linear Agent Webhook Worker
  *
- * Receives Linear agent session webhooks, verifies signatures,
- * and forwards tasks to OpenClaw for processing.
+ * Receives Linear webhooks → verifies signature → emits "thinking" to Linear
+ * → stores event in KV for the local bridge to pick up and forward to OpenClaw.
+ *
+ * Local bridge polls GET /queue?secret=BRIDGE_SECRET to fetch pending events.
+ * After processing, bridge calls DELETE /queue/:id?secret=BRIDGE_SECRET.
  */
 
 interface Env {
@@ -10,9 +13,9 @@ interface Env {
   LINEAR_CLIENT_SECRET: string;
   LINEAR_WEBHOOK_SIGNING_SECRET: string;
   LINEAR_ACCESS_TOKEN: string;
-  OPENCLAW_GATEWAY_URL: string;
-  OPENCLAW_GATEWAY_TOKEN: string;
+  BRIDGE_SECRET: string;
   OPENCLAW_AGENT_ID: string;
+  EVENT_QUEUE: KVNamespace;
 }
 
 export default {
@@ -29,21 +32,50 @@ export default {
       return handleOAuthInstall(url, env);
     }
 
-    // Webhook endpoint
+    // Webhook from Linear
     if (url.pathname === "/webhook" && request.method === "POST") {
       return handleWebhook(request, env);
     }
 
+    // Bridge: fetch pending events
+    if (url.pathname === "/queue" && request.method === "GET") {
+      return handleQueueFetch(url, env);
+    }
+
+    // Bridge: delete processed event
+    if (url.pathname.startsWith("/queue/") && request.method === "DELETE") {
+      return handleQueueDelete(url, env);
+    }
+
+    // Bridge: post a response back to Linear
+    if (url.pathname === "/respond" && request.method === "POST") {
+      return handleRespond(request, env);
+    }
+
     // Health check
     if (url.pathname === "/") {
-      return new Response(JSON.stringify({ status: "ok", agent: "clawd" }), {
-        headers: { "content-type": "application/json" },
-      });
+      return json({ status: "ok", agent: "clawd" });
     }
 
     return new Response("Not found", { status: 404 });
   },
 };
+
+// ── Helpers ────────────────────────────────────────────────────────
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function authCheck(url: URL, env: Env): Response | null {
+  if (url.searchParams.get("secret") !== env.BRIDGE_SECRET) {
+    return json({ error: "unauthorized" }, 401);
+  }
+  return null;
+}
 
 // ── OAuth ──────────────────────────────────────────────────────────
 
@@ -58,17 +90,12 @@ async function handleOAuthInstall(url: URL, env: Env): Promise<Response> {
     `&scope=${encodeURIComponent(scopes)}` +
     `&actor=app` +
     `&prompt=consent`;
-
   return Response.redirect(authUrl, 302);
 }
 
 async function handleOAuthCallback(url: URL, env: Env): Promise<Response> {
   const code = url.searchParams.get("code");
-  if (!code) {
-    return new Response("Missing code parameter", { status: 400 });
-  }
-
-  const redirectUri = `${url.origin}/oauth/callback`;
+  if (!code) return new Response("Missing code", { status: 400 });
 
   const tokenRes = await fetch("https://api.linear.app/oauth/token", {
     method: "POST",
@@ -77,27 +104,20 @@ async function handleOAuthCallback(url: URL, env: Env): Promise<Response> {
       grant_type: "authorization_code",
       client_id: env.LINEAR_CLIENT_ID,
       client_secret: env.LINEAR_CLIENT_SECRET,
-      redirect_uri: redirectUri,
+      redirect_uri: `${url.origin}/oauth/callback`,
       code,
     }),
   });
 
   const tokenData = (await tokenRes.json()) as Record<string, unknown>;
-
   if (!tokenRes.ok) {
-    return new Response(
-      `Token exchange failed: ${JSON.stringify(tokenData)}`,
-      { status: 400 }
-    );
+    return new Response(`Token exchange failed: ${JSON.stringify(tokenData)}`, { status: 400 });
   }
 
-  // Display the token so you can save it as a secret
   return new Response(
     `✅ OAuth install successful!\n\n` +
       `Access token: ${tokenData.access_token}\n\n` +
-      `Save this as a Wrangler secret:\n` +
-      `  wrangler secret put LINEAR_ACCESS_TOKEN\n\n` +
-      `Also add it to your .env file.\n\n` +
+      `Save as wrangler secret:\n  wrangler secret put LINEAR_ACCESS_TOKEN\n\n` +
       `Full response:\n${JSON.stringify(tokenData, null, 2)}`,
     { headers: { "content-type": "text/plain" } }
   );
@@ -108,34 +128,48 @@ async function handleOAuthCallback(url: URL, env: Env): Promise<Response> {
 async function handleWebhook(request: Request, env: Env): Promise<Response> {
   const body = await request.text();
 
-  // Verify webhook signature
+  // Verify signature
   const signature = request.headers.get("linear-signature");
-  if (!signature) {
-    return new Response("Missing signature", { status: 401 });
-  }
-
-  const valid = await verifySignature(body, signature, env.LINEAR_WEBHOOK_SIGNING_SECRET);
-  if (!valid) {
+  if (!signature || !(await verifySignature(body, signature, env.LINEAR_WEBHOOK_SIGNING_SECRET))) {
     return new Response("Invalid signature", { status: 401 });
   }
 
   const payload = JSON.parse(body);
-  console.log("Webhook received:", payload.type, payload.action);
+  console.log("Webhook:", payload.type, payload.action);
 
-  // Handle agent session events
   if (payload.type === "AgentSessionEvent") {
-    await handleAgentSession(payload, env);
+    const session = payload.agentSession;
+    const sessionId = session?.id;
+
+    // Immediately tell Linear we're thinking (must be <10s)
+    if (sessionId && env.LINEAR_ACCESS_TOKEN) {
+      await emitActivity(sessionId, "thought", "Received — processing now...", env);
+    }
+
+    // Build event for the bridge
+    const event = {
+      id: crypto.randomUUID(),
+      timestamp: Date.now(),
+      action: payload.action, // "created" | "prompted"
+      sessionId,
+      issueId: session?.issue?.identifier || "",
+      issueTitle: session?.issue?.title || "",
+      promptContext: payload.promptContext || "",
+      userMessage: payload.agentActivity?.body || "",
+    };
+
+    // Store in KV with 1h TTL (auto-cleanup)
+    await env.EVENT_QUEUE.put(`event:${event.id}`, JSON.stringify(event), {
+      expirationTtl: 3600,
+    });
+
+    console.log("Queued event:", event.id, event.issueId);
   }
 
-  // Always respond quickly (Linear expects <5s)
   return new Response("ok", { status: 200 });
 }
 
-async function verifySignature(
-  body: string,
-  signature: string,
-  secret: string
-): Promise<boolean> {
+async function verifySignature(body: string, signature: string, secret: string): Promise<boolean> {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",
@@ -151,48 +185,61 @@ async function verifySignature(
   return computed === signature;
 }
 
-// ── Agent Session Handling ─────────────────────────────────────────
+// ── Bridge endpoints ───────────────────────────────────────────────
 
-async function handleAgentSession(
-  payload: Record<string, any>,
-  env: Env
-): Promise<void> {
-  const { action, agentSession } = payload;
-  const sessionId = agentSession?.id;
-  const issue = agentSession?.issue;
+async function handleQueueFetch(url: URL, env: Env): Promise<Response> {
+  const err = authCheck(url, env);
+  if (err) return err;
 
-  // Immediately emit a "thinking" activity so Linear doesn't mark us unresponsive
-  if (sessionId && env.LINEAR_ACCESS_TOKEN) {
-    await emitThought(sessionId, "Processing this now...", env);
+  const list = await env.EVENT_QUEUE.list({ prefix: "event:" });
+  const events: unknown[] = [];
+
+  for (const key of list.keys) {
+    const val = await env.EVENT_QUEUE.get(key.name);
+    if (val) events.push(JSON.parse(val));
   }
 
-  if (action === "created") {
-    // New delegation or mention — build context and forward to OpenClaw
-    const promptContext = payload.promptContext || "";
-    const issueTitle = issue?.title || "Unknown issue";
-    const issueId = issue?.identifier || "";
-
-    const message =
-      `[Linear Agent Session] Issue ${issueId}: ${issueTitle}\n\n` +
-      `Action: ${action}\n` +
-      `Session: ${sessionId}\n\n` +
-      `Context:\n${promptContext}`;
-
-    await forwardToOpenClaw(message, sessionId, env);
-  } else if (action === "prompted") {
-    // User sent a follow-up message
-    const userMessage = payload.agentActivity?.body || "";
-    const message =
-      `[Linear Agent Session] Follow-up on session ${sessionId}\n\n` +
-      `User message: ${userMessage}`;
-
-    await forwardToOpenClaw(message, sessionId, env);
-  }
+  return json({ events });
 }
 
-async function emitThought(
+async function handleQueueDelete(url: URL, env: Env): Promise<Response> {
+  const err = authCheck(url, env);
+  if (err) return err;
+
+  const id = url.pathname.split("/queue/")[1];
+  if (!id) return json({ error: "missing id" }, 400);
+
+  await env.EVENT_QUEUE.delete(`event:${id}`);
+  return json({ ok: true });
+}
+
+// ── Respond back to Linear ─────────────────────────────────────────
+
+async function handleRespond(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const err = authCheck(url, env);
+  if (err) return err;
+
+  const { sessionId, type, body: responseBody } = (await request.json()) as {
+    sessionId: string;
+    type: "thought" | "response" | "error";
+    body: string;
+  };
+
+  if (!sessionId || !type || !responseBody) {
+    return json({ error: "missing sessionId, type, or body" }, 400);
+  }
+
+  await emitActivity(sessionId, type, responseBody, env);
+  return json({ ok: true });
+}
+
+// ── Linear API ─────────────────────────────────────────────────────
+
+async function emitActivity(
   sessionId: string,
-  thought: string,
+  type: "thought" | "response" | "error",
+  body: string,
   env: Env
 ): Promise<void> {
   const query = `
@@ -203,7 +250,7 @@ async function emitThought(
     }
   `;
 
-  await fetch("https://api.linear.app/graphql", {
+  const res = await fetch("https://api.linear.app/graphql", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -214,54 +261,12 @@ async function emitThought(
       variables: {
         input: {
           agentSessionId: sessionId,
-          thought: { body: thought },
+          content: { type, body },
         },
       },
     }),
   });
-}
 
-async function emitResponse(
-  sessionId: string,
-  responseBody: string,
-  env: Env
-): Promise<void> {
-  const query = `
-    mutation CreateAgentActivity($input: AgentActivityCreateInput!) {
-      agentActivityCreate(input: $input) {
-        success
-      }
-    }
-  `;
-
-  await fetch("https://api.linear.app/graphql", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${env.LINEAR_ACCESS_TOKEN}`,
-    },
-    body: JSON.stringify({
-      query,
-      variables: {
-        input: {
-          agentSessionId: sessionId,
-          response: { body: responseBody },
-        },
-      },
-    }),
-  });
-}
-
-async function forwardToOpenClaw(
-  message: string,
-  sessionId: string,
-  env: Env
-): Promise<void> {
-  // Forward to OpenClaw gateway as a wake event or cron job
-  // For now, log it — we'll wire this up once the gateway integration is ready
-  console.log(`Forwarding to OpenClaw: ${message.substring(0, 200)}...`);
-
-  // TODO: Call OpenClaw gateway API to trigger agent session
-  // This will be: POST to OPENCLAW_GATEWAY_URL with the task message
-  // The agent processes it and we call emitResponse() with the result
+  const result = await res.json();
+  console.log(`emitActivity(${type}):`, JSON.stringify(result));
 }
