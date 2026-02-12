@@ -1,0 +1,14 @@
+name = "linear-agent"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+
+[vars]
+LINEAR_CLIENT_ID = "ec8e8432887f04d3f58aefadc8582e9f"
+OPENCLAW_AGENT_ID = "main"
+
+# Secrets (set via `wrangler secret put`):
+# LINEAR_CLIENT_SECRET
+# LINEAR_WEBHOOK_SIGNING_SECRET
+# LINEAR_ACCESS_TOKEN (after OAuth install)
+# OPENCLAW_GATEWAY_URL
+# OPENCLAW_GATEWAY_TOKEN
