@@ -3,12 +3,12 @@ main = "src/index.ts"
 compatibility_date = "2024-12-01"
 
 [vars]
-LINEAR_CLIENT_ID = "your_client_id"
+LINEAR_CLIENT_ID = "ec8e8432887f04d3f58aefadc8582e9f"
 OPENCLAW_AGENT_ID = "main"
 
 [[kv_namespaces]]
 binding = "EVENT_QUEUE"
-id = "your_kv_namespace_id"
+id = "8842a695504642c9a1e4b727af2723e3"
 
 # Secrets (set via `wrangler secret put`):
 # LINEAR_CLIENT_SECRET

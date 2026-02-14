@@ -113,25 +113,49 @@ async function handleEvent(ev) {
     return;
   }
 
-  // Send response back to Linear via CF Worker
+  // Post as a comment on the issue (visible in activity feed)
+  if (ev.sessionId) {
+    try {
+      const respondRes = await fetch(`${WORKER}/respond?secret=${SECRET}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: ev.sessionId,
+          type: "response",
+          body: reply,
+        }),
+      });
+
+      const respondData = await respondRes.json().catch(() => null);
+      if (respondRes.ok) {
+        console.log(`${tag} Response activity posted:`, JSON.stringify(respondData));
+      } else {
+        console.error(`${tag} Response activity error:`, respondRes.status, await respondRes.text());
+      }
+    } catch (err) {
+      console.error(`${tag} Response activity failed:`, err.message);
+    }
+  } else {
+    console.error(`${tag} Missing sessionId — cannot post response activity`);
+  }
+
   try {
-    const respRes = await fetch(`${WORKER}/respond?secret=${SECRET}`, {
+    const commentRes = await fetch(`${WORKER}/comment?secret=${SECRET}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        sessionId: ev.sessionId,
-        type: "response",
+        issueId: ev.issueId,
         body: reply,
       }),
     });
 
-    if (respRes.ok) {
-      console.log(`${tag} Response sent to Linear`);
+    if (commentRes.ok) {
+      console.log(`${tag} Comment posted`);
     } else {
-      console.error(`${tag} Linear respond error:`, respRes.status, await respRes.text());
+      console.error(`${tag} Comment error:`, commentRes.status, await commentRes.text());
     }
   } catch (err) {
-    console.error(`${tag} Linear respond failed:`, err.message);
+    console.error(`${tag} Comment failed:`, err.message);
   }
 
   // Delete from queue

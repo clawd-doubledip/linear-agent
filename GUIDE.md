@@ -714,7 +714,7 @@ OpenClaw users can also install the Linear skill: `clawhub install openclaw-line
 
 ## Known Limitations & Notes
 
-- **OAuth token expires every 24 hours.** You'll need to build a refresh mechanism using the refresh token, or manually re-authorize periodically. (Token refresh endpoint: `POST https://api.linear.app/oauth/token` with `grant_type=refresh_token`)
+- **OAuth token auto-refreshes.** The CF Worker stores tokens in KV and automatically refreshes on 401. No manual re-auth needed. Initial setup still requires the OAuth install flow (`/oauth/install`), but after that it's hands-off.
 
 - **Agent accounts can't be added to teams/projects as members.** They respond to @mentions workspace-wide — no project membership needed.
 
