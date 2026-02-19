@@ -69,8 +69,11 @@ async function handleEvent(ev) {
   const context = ev.action === "prompted" ? ev.userMessage : ev.promptContext;
 
   // Build prompt for OpenClaw agent
+  // Route to the correct OpenClaw agent (defaults to "main" for backward compat)
+  const agentId = ev.agentId || "main";
+
   const prompt = [
-    `You are Clawd, responding to a mention on Linear (project management tool).`,
+    `You are responding to a mention on Linear (project management tool).`,
     `Issue: ${ev.issueTitle || ev.issueId} (${ev.issueId})`,
     `Action: ${ev.action}`,
     ``,
@@ -80,9 +83,10 @@ async function handleEvent(ev) {
     `Write a helpful, concise response. Just the response text — no meta-commentary.`,
   ].join("\n");
 
-  // Call OpenClaw chat completions
+  // Call OpenClaw chat completions, routing to the correct agent
   let reply;
   try {
+    console.log(`${tag} Routing to agent: ${agentId}`);
     const chatRes = await fetch(`${gw.url}/v1/chat/completions`, {
       method: "POST",
       headers: {
@@ -90,7 +94,8 @@ async function handleEvent(ev) {
         "Authorization": `Bearer ${gw.token}`,
       },
       body: JSON.stringify({
-        model: "openclaw:main",
+        model: `openclaw:${agentId}`,
+        agentId,
         messages: [{ role: "user", content: prompt }],
         user: `linear:${ev.issueId || "unknown"}`,
       }),

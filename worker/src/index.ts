@@ -18,7 +18,21 @@ interface Env {
   LINEAR_REFRESH_TOKEN: string;
   BRIDGE_SECRET: string;
   OPENCLAW_AGENT_ID: string;
+  AGENT_ROUTING: string; // JSON: { "linear-user-id": "openclaw-agent-id", ... }
   EVENT_QUEUE: KVNamespace;
+}
+
+/** Parse AGENT_ROUTING JSON and look up the OpenClaw agent ID for a Linear user ID */
+function resolveAgentId(linearUserId: string | undefined, env: Env): string {
+  if (linearUserId && env.AGENT_ROUTING) {
+    try {
+      const routing: Record<string, string> = JSON.parse(env.AGENT_ROUTING);
+      if (routing[linearUserId]) return routing[linearUserId];
+    } catch (e) {
+      console.error("Failed to parse AGENT_ROUTING:", e);
+    }
+  }
+  return env.OPENCLAW_AGENT_ID || "main";
 }
 
 const TOKEN_KV_KEY = "oauth:access_token";
@@ -321,6 +335,16 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
       await emitActivity(sessionId, "thought", "Received — processing now...", env);
     }
 
+    // Resolve which OpenClaw agent should handle this event.
+    // The session's creator (the bot user that was @mentioned or assigned)
+    // is used to look up the agent via AGENT_ROUTING.
+    const botUserId: string | undefined =
+      session?.creator?.id || session?.agent?.id || session?.app?.id;
+
+    const agentId = resolveAgentId(botUserId, env);
+
+    console.log("Agent routing:", JSON.stringify({ botUserId, agentId }));
+
     // Build event for the bridge
     const event = {
       id: crypto.randomUUID(),
@@ -331,6 +355,8 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
       issueTitle: session?.issue?.title || "",
       promptContext: payload.promptContext || "",
       userMessage: payload.agentActivity?.body || "",
+      agentId,
+      botUserId: botUserId || null,
     };
 
     console.log("Writing to KV:", event.id, event.issueId);
